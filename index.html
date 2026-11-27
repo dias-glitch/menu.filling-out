@@ -14,17 +14,27 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14181d;--card:#1f252c;--tx:#e8ecf0;--mut:#9aa5b0;--ac:#7fa6d6;--on:#10161c;--ok:#6fd48f;--ng:#ff8a80;--bd:#37404a;color-scheme:dark}}
 :root[data-theme="dark"]{--bg:#14181d;--card:#1f252c;--tx:#e8ecf0;--mut:#9aa5b0;--ac:#7fa6d6;--on:#10161c;--ok:#6fd48f;--ng:#ff8a80;--bd:#37404a;color-scheme:dark}
 *{box-sizing:border-box}html,body{margin:0}
-body{background:var(--bg);color:var(--tx);font:16px/1.5 "Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;padding:12px;max-width:640px;margin:0 auto}
+body{background:var(--bg);color:var(--tx);font:16px/1.5 "Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif;padding:12px;max-width:640px;margin:0 auto;overflow-x:hidden}
 h1{font-size:20px;margin:4px 0 12px}h2{font-size:16px;margin:20px 0 8px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px;min-width:0}
 .lab{font-size:13px;color:var(--mut);margin-bottom:4px}
 button{font:inherit;border:0;border-radius:10px;padding:12px 16px;background:var(--ac);color:var(--on);min-height:48px}
+button.sub{background:transparent;color:var(--ac);border:1px solid var(--ac)}
 button.x{background:transparent;color:var(--mut);padding:8px;min-width:44px}
-button:focus-visible,input:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
-input{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px;min-height:48px;width:100%}
+button:disabled{opacity:.5}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+input,select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px;height:48px;width:100%;min-width:0;max-width:100%;display:block;margin:0}
+input[type=date]{-webkit-appearance:none;appearance:none;text-align:left;line-height:30px}
+input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 .big{width:100%;font-size:18px;min-height:72px;margin-top:12px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.it{display:grid;grid-template-columns:minmax(0,1fr) 54px 84px 44px;gap:6px;margin-bottom:6px;align-items:center}
+.it input{padding:8px 6px}
+.q{font-weight:bold;margin-bottom:8px}
+.thumb{width:100%;max-height:110px;object-fit:cover;border-radius:8px;margin-bottom:8px;display:block}.thumb.open{max-height:none}
+.chk{font-weight:bold;margin:8px 0}.ok{color:var(--ok)}.ng{color:var(--ng)}
+.btns{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:8px}
 .line{padding:8px 0;border-bottom:1px solid var(--bd);font-size:15px}
-.ok{color:var(--ok)}.ng{color:var(--ng)}
 .hist{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd);font-size:14px}
 .mut{color:var(--mut);font-size:13px}
 .sum{font-weight:bold;margin:8px 0}
@@ -38,8 +48,10 @@ input{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--b
   <input type="date" id="day">
   <input type="file" id="file" accept="image/*" multiple hidden>
   <button class="big" id="shot">② 伝票の写真を登録</button>
-  <div id="log"></div>
+  <div id="stat" class="mut"></div>
 </div>
+
+<div id="cards"></div>
 
 <h2>この日の登録済み伝票</h2>
 <div class="card">
@@ -47,6 +59,7 @@ input{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--b
   <div id="hist"></div>
 </div>
 <div id="msg" class="mut" role="status"></div>
+<datalist id="menu"></datalist>
 
 <script>
 /* ★ここに、GASのウェブアプリURL（…/exec で終わるもの）を貼り付けます */
@@ -58,6 +71,8 @@ const $=id=>document.getElementById(id);
 const yen=n=>"¥"+(Number(n)||0).toLocaleString("ja-JP");
 const pad=n=>String(n).padStart(2,"0");
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())};
+const okUrl=()=>/^https:\/\/script\.google\.com\//.test(GAS_URL);
+let MENU={};
 function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==="on")for(const ev in props.on)e.addEventListener(ev,props.on[ev]);else if(k in e)e[k]=props[k];else e.setAttribute(k,props[k])}for(const c of kids)e.append(c);return e}
 const say=t=>{$("msg").textContent=t||""};
 
@@ -80,7 +95,9 @@ async function shrink(file){
   return c.toDataURL("image/jpeg",.85);
 }
 
+/* 登録済み一覧 */
 function renderDay(j){
+  if(j.menu){MENU={};$("menu").textContent="";j.menu.forEach(m=>{MENU[m.name]=m.price;$("menu").append(h("option",{value:m.name}))})}
   const hist=$("hist");hist.textContent="";
   for(const r of j.receipts||[]){
     const flag=/要確認/.test(r.note||"");
@@ -94,7 +111,7 @@ function renderDay(j){
   $("sum").textContent=s.receiptCount?`${s.receiptCount}組　合計 ${yen(s.total)}（現金 ${yen(s.cash)} / PayPay ${yen(s.paypay)}）`:"この日の登録済み伝票はありません";
 }
 async function loadDay(){
-  try{say("読み込み中…");renderDay(await call("list",{date:$("day").value}));say("")}
+  try{say("読み込み中…");renderDay(await call("init",{date:$("day").value}));say("")}
   catch(e){say(e.message)}
 }
 async function del(id){
@@ -103,26 +120,71 @@ async function del(id){
   catch(e){say(e.message)}
 }
 
-/* 写真1枚：読み取り → そのまま登録 */
-async function registerOne(file,date,line){
-  try{
-    line.textContent="読み取り中…";
-    const img=await shrink(file);
-    const o=(await call("ocr",{},{imageBase64:img,mimeType:"image/jpeg"})).data||{};
-    const items=(o.items||[]).filter(i=>i.name);
-    if(!items.length)throw new Error("品目が読み取れませんでした（登録していません）");
-    const sum=items.reduce((a,i)=>a+i.amount,0);
-    const note=!o.total?"要確認(伝票の合計が読めず)":sum!==o.total?"要確認(合計不一致 伝票"+o.total+"/品目"+sum+")":"";
-    await call("save",{},{receipt:{date,table:o.table,people:o.people,payment:o.payment==="PayPay"?"PayPay":"現金",items,note}});
-    line.className="line "+(note?"ng":"ok");
-    line.textContent=(note?"⚠ 登録しました（要確認）":"✓ 登録しました")+" "+yen(sum)+(note?"　"+note:"");
-  }catch(e){
-    line.className="line ng";line.textContent="✕ 登録できませんでした："+e.message;
-  }
+/* 確認カード：「この入力で合っていますか？」 */
+function confirmCard(card,body,o,date){
+  body.textContent="";
+  const table=h("input",{type:"number",inputMode:"numeric",value:o.table??""});
+  const ppl=h("input",{type:"number",inputMode:"numeric",value:o.people??""});
+  const pay=h("select",{},h("option",{value:"現金",textContent:"現金"}),h("option",{value:"PayPay",textContent:"PayPay"}));
+  pay.value=o.payment==="PayPay"?"PayPay":"現金";
+  const total=h("input",{type:"number",inputMode:"numeric",value:o.total??""});
+  const list=h("div"),chk=h("div",{className:"chk"}),rows=[];
+  const calc=()=>{
+    const s=rows.reduce((a,r)=>a+(Number(r.am.value)||0),0),t=Number(total.value)||0;
+    chk.className="chk "+(t&&s===t?"ok":"ng");
+    chk.textContent=!t?`品目の合計 ${yen(s)}（伝票の合計を入力してください）`:s===t?`✓ 合計一致 ${yen(s)}`:`⚠ 品目の合計 ${yen(s)} と伝票の ${yen(t)} が違います`;
+  };
+  const addRow=it=>{
+    const nm=h("input",{value:it.name||"",placeholder:"品名"});nm.setAttribute("list","menu");
+    const q=h("input",{type:"number",inputMode:"numeric",value:it.qty||1});
+    const am=h("input",{type:"number",inputMode:"numeric",value:it.amount??""});
+    const fill=()=>{if(MENU[nm.value]!=null)am.value=MENU[nm.value]*(Number(q.value)||1);calc()};
+    nm.addEventListener("change",fill);q.addEventListener("change",fill);am.addEventListener("input",calc);
+    const r={nm,q,am};
+    const el=h("div",{className:"it"},nm,q,am,h("button",{className:"x",textContent:"✕","aria-label":"この行を削除",on:{click:()=>{rows.splice(rows.indexOf(r),1);el.remove();calc()}}}));
+    rows.push(r);list.append(el);
+  };
+  (o.items||[]).forEach(addRow);if(!rows.length)addRow({});
+  total.addEventListener("input",calc);calc();
+  const lab=t=>h("div",{className:"lab"},t);
+  const ok=h("button",{textContent:"この内容で登録"});
+  ok.onclick=async()=>{
+    const items=rows.map(r=>({name:r.nm.value.trim(),qty:Number(r.q.value)||1,amount:Number(r.am.value)||0})).filter(i=>i.name);
+    if(!items.length){alert("品目を入力してください");return}
+    const sum=items.reduce((a,i)=>a+i.amount,0),t=Number(total.value)||0;
+    const note=!t?"要確認(伝票の合計が未入力)":sum!==t?"要確認(合計不一致 伝票"+t+"/品目"+sum+")":"";
+    ok.disabled=true;
+    try{
+      await call("save",{},{receipt:{date,table:table.value,people:ppl.value,payment:pay.value,items,note}});
+      card.remove();loadDay();say("登録しました");
+    }catch(e){say(e.message);ok.disabled=false}
+  };
+  body.append(
+    h("div",{className:"q"},"この入力で合っていますか？"),
+    h("div",{className:"mut",style:"margin-bottom:8px"},"日付："+date.replace(/-/g,"/")),
+    h("div",{className:"row"},h("div",{},lab("卓"),table),h("div",{},lab("人数"),ppl),h("div",{},lab("支払方法"),pay)),
+    h("div",{className:"it lab"},"品名","数量","金額",""),list,
+    h("button",{className:"sub",style:"width:100%",textContent:"品目を追加",on:{click:()=>addRow({})}}),
+    h("div",{className:"lab",style:"margin-top:8px"},"伝票の合計（右下の金額）"),total,chk,
+    h("div",{className:"btns"},h("button",{className:"sub",textContent:"破棄",on:{click:()=>card.remove()}}),ok));
+}
+function addCard(img,date){
+  const card=h("div",{className:"card"});
+  const pic=h("img",{className:"thumb",src:img,alt:"伝票の写真",on:{click:()=>pic.classList.toggle("open")}});
+  const body=h("div",{},"読み取り中…");
+  card.append(pic,body);$("cards").append(card);
+  return call("ocr",{},{imageBase64:img,mimeType:"image/jpeg"})
+    .then(j=>confirmCard(card,body,j.data||{},date))
+    .catch(e=>{
+      body.textContent="";
+      body.append(h("div",{className:"ng"},"読み取れませんでした："+e.message),
+        h("div",{className:"btns"},h("button",{className:"sub",textContent:"破棄",on:{click:()=>card.remove()}}),
+          h("button",{textContent:"手入力する",on:{click:()=>confirmCard(card,body,{items:[]},date)}})));
+    });
 }
 
 $("shot").onclick=()=>{
-  if(!/^https:\/\/script\.google\.com\//.test(GAS_URL)){alert("index.html の GAS_URL に、GASのURLを入れてください");return}
+  if(!okUrl()){alert("index.html の GAS_URL に、GASのURLを入れてください");return}
   $("file").click();
 };
 $("file").onchange=async e=>{
@@ -130,16 +192,15 @@ $("file").onchange=async e=>{
   const date=$("day").value;
   if(!date||!files.length)return;
   $("shot").disabled=true;
-  const log=$("log");log.textContent="";
   for(let i=0;i<files.length;i++){
-    const line=h("div",{className:"line"});log.append(line);
-    await registerOne(files[i],date,line);   /* 無料枠の制限のため1枚ずつ順に処理 */
+    $("stat").textContent=`読み取り中… ${i+1}/${files.length}`;
+    try{await addCard(await shrink(files[i]),date)}catch(x){say("画像を処理できませんでした")}   /* 無料枠の制限のため1枚ずつ順に処理 */
   }
+  $("stat").textContent="内容を確認して、「この内容で登録」を押してください。";
   $("shot").disabled=false;
-  loadDay();
 };
-$("day").value=today();$("day").onchange=()=>{$("log").textContent="";loadDay()};
-if(/^https:\/\/script\.google\.com\//.test(GAS_URL))loadDay();
+$("day").value=today();$("day").onchange=loadDay;
+if(okUrl())loadDay();
 </script>
 </body>
 </html>
