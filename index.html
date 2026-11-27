@@ -21,6 +21,7 @@ h1{font-size:20px;margin:4px 0 12px}h2{font-size:16px;margin:20px 0 8px}
 button{font:inherit;border:0;border-radius:10px;padding:12px 16px;background:var(--ac);color:var(--on);min-height:48px}
 button.sub{background:transparent;color:var(--ac);border:1px solid var(--ac)}
 button.x{background:transparent;color:var(--mut);padding:8px;min-width:44px}
+button.sm{min-height:44px;padding:8px 12px;font-size:14px}
 button:disabled{opacity:.5}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
 input,select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px;height:48px;width:100%;min-width:0;max-width:100%;display:block;margin:0}
@@ -28,13 +29,13 @@ input[type=date]{-webkit-appearance:none;appearance:none;text-align:left;line-he
 input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 .big{width:100%;font-size:18px;min-height:72px;margin-top:12px}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px;margin-bottom:8px}
-.it{display:grid;grid-template-columns:minmax(0,1fr) 54px 84px 44px;gap:6px;margin-bottom:6px;align-items:center}
-.it input{padding:8px 6px}
+.itm{border:1px solid var(--bd);border-radius:10px;padding:8px;margin-bottom:8px}
+.l1{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:6px;margin-bottom:6px;align-items:center}
+.l2{display:grid;grid-template-columns:56px minmax(0,1fr) minmax(0,1fr);gap:6px}
 .q{font-weight:bold;margin-bottom:8px}
 .thumb{width:100%;max-height:110px;object-fit:cover;border-radius:8px;margin-bottom:8px;display:block}.thumb.open{max-height:none}
 .chk{font-weight:bold;margin:8px 0}.ok{color:var(--ok)}.ng{color:var(--ng)}
 .btns{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:8px}
-.line{padding:8px 0;border-bottom:1px solid var(--bd);font-size:15px}
 .hist{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd);font-size:14px}
 .mut{color:var(--mut);font-size:13px}
 .sum{font-weight:bold;margin:8px 0}
@@ -60,10 +61,11 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 </div>
 <div id="msg" class="mut" role="status"></div>
 <datalist id="menu"></datalist>
+<p class="mut">天気データ：<a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a></p>
 
 <script>
 /* ★ここに、GASのウェブアプリURL（…/exec で終わるもの）を貼り付けます */
-const GAS_URL = "https://script.google.com/macros/s/AKfycbzfbpnZ3pA0sUiO6ia-fGnbBUdylCTmQCiZqACJ8TMVjxk10XLW9eBc1hWgb7caC8pq/exec";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbwzpbTKlWlga6HerU6JQQYus8ZyImBCRVU1BIILZlxk2_R2vsXjaEJVJZ8ZFllcdvOC/exec";
 /* 合言葉を設定した場合のみ入力（未設定なら空のまま） */
 const PASSCODE = "";
 
@@ -120,51 +122,110 @@ async function del(id){
   catch(e){say(e.message)}
 }
 
+/* 品目ごとの支払方法の初期値：伝票の読み取り結果（PayPay分の金額）に合う組み合わせを探す */
+function pickSubset(a,t){
+  const memo=new Map();
+  const f=(i,r)=>{
+    if(r===0)return[];
+    if(i>=a.length||r<0)return null;
+    const k=i+","+r;if(memo.has(k))return memo.get(k);
+    const inc=f(i+1,r-a[i]);
+    const res=inc?[i,...inc]:f(i+1,r);
+    memo.set(k,res);return res;
+  };
+  const idx=f(0,t);if(!idx)return null;
+  const s=a.map(()=>false);idx.forEach(i=>s[i]=true);return s;
+}
+function initItems(o){
+  let items=(o.items||[]).map(i=>({name:i.name,qty:i.qty||1,amount:i.amount||0,pay:"現金"}));
+  let note="";
+  if(o.payment==="PayPay"){items.forEach(i=>i.pay="PayPay")}
+  else if(o.payment==="併用"&&o.paypayAmount>0){
+    const unitsOf=it=>it.qty>1&&it.amount%it.qty===0?it.qty:1;
+    const units=[];
+    items.forEach((it,idx)=>{const q=unitsOf(it);for(let k=0;k<q;k++)units.push({idx,amt:it.amount/q})});
+    const sel=pickSubset(units.map(u=>u.amt),o.paypayAmount);
+    if(sel){
+      const cnt={};units.forEach((u,k)=>{if(sel[k])cnt[u.idx]=(cnt[u.idx]||0)+1});
+      const out=[];
+      items.forEach((it,idx)=>{
+        const q=unitsOf(it),k=cnt[idx]||0;
+        if(k===0)out.push({...it,pay:"現金"});
+        else if(k===q)out.push({...it,pay:"PayPay"});
+        else{const u=it.amount/q;
+          out.push({name:it.name,qty:k,amount:u*k,pay:"PayPay"});
+          out.push({name:it.name,qty:q-k,amount:u*(q-k),pay:"現金"});}
+      });
+      items=out;
+    }else note="PayPay分の内訳を自動で決められませんでした。品目ごとに支払方法を選んでください。";
+  }
+  return {items,note};
+}
+
 /* 確認カード：「この入力で合っていますか？」 */
 function confirmCard(card,body,o,date){
   body.textContent="";
+  const init=initItems(o);
   const table=h("input",{type:"number",inputMode:"numeric",value:o.table??""});
   const ppl=h("input",{type:"number",inputMode:"numeric",value:o.people??""});
-  const pay=h("select",{},h("option",{value:"現金",textContent:"現金"}),h("option",{value:"PayPay",textContent:"PayPay"}));
-  pay.value=o.payment==="PayPay"?"PayPay":"現金";
   const total=h("input",{type:"number",inputMode:"numeric",value:o.total??""});
-  const list=h("div"),chk=h("div",{className:"chk"}),rows=[];
+  const list=h("div"),chk=h("div",{className:"chk"}),sumPay=h("div",{className:"sum"}),warn=h("div",{className:"ng",style:"margin:4px 0"}),rows=[];
   const calc=()=>{
     const s=rows.reduce((a,r)=>a+(Number(r.am.value)||0),0),t=Number(total.value)||0;
     chk.className="chk "+(t&&s===t?"ok":"ng");
     chk.textContent=!t?`品目の合計 ${yen(s)}（伝票の合計を入力してください）`:s===t?`✓ 合計一致 ${yen(s)}`:`⚠ 品目の合計 ${yen(s)} と伝票の ${yen(t)} が違います`;
+    const p=rows.filter(r=>r.pay.value==="PayPay").reduce((a,r)=>a+(Number(r.am.value)||0),0);
+    sumPay.textContent=`現金 ${yen(s-p)} ／ PayPay ${yen(p)}`;
+    warn.textContent=init.note||((o.paypayAmount&&p!==o.paypayAmount)?`⚠ 伝票に書かれたPayPay金額 ${yen(o.paypayAmount)} と違います`:"");
   };
-  const addRow=it=>{
+  const addRow=(it,afterEl)=>{
     const nm=h("input",{value:it.name||"",placeholder:"品名"});nm.setAttribute("list","menu");
     const q=h("input",{type:"number",inputMode:"numeric",value:it.qty||1});
     const am=h("input",{type:"number",inputMode:"numeric",value:it.amount??""});
-    const fill=()=>{if(MENU[nm.value]!=null)am.value=MENU[nm.value]*(Number(q.value)||1);calc()};
-    nm.addEventListener("change",fill);q.addEventListener("change",fill);am.addEventListener("input",calc);
-    const r={nm,q,am};
-    const el=h("div",{className:"it"},nm,q,am,h("button",{className:"x",textContent:"✕","aria-label":"この行を削除",on:{click:()=>{rows.splice(rows.indexOf(r),1);el.remove();calc()}}}));
-    rows.push(r);list.append(el);
+    const pay=h("select",{"aria-label":"支払方法"},h("option",{value:"現金",textContent:"現金"}),h("option",{value:"PayPay",textContent:"PayPay"}));
+    pay.value=it.pay==="PayPay"?"PayPay":"現金";
+    const split=h("button",{className:"sub sm",textContent:"分ける"});
+    const r={nm,q,am,pay};
+    const upd=()=>{split.hidden=!(Number(q.value)>1)};
+    const fill=()=>{if(MENU[nm.value]!=null)am.value=MENU[nm.value]*(Number(q.value)||1);upd();calc()};
+    nm.addEventListener("change",fill);q.addEventListener("change",fill);am.addEventListener("input",calc);pay.addEventListener("change",calc);
+    split.onclick=()=>{
+      const qn=Number(q.value)||1,tot=Number(am.value)||0;if(qn<2)return;
+      const unit=Math.round(tot/qn);
+      q.value=qn-1;am.value=unit*(qn-1);
+      addRow({name:nm.value,qty:1,amount:unit,pay:pay.value==="PayPay"?"現金":"PayPay"},el);
+      upd();calc();
+    };
+    const el=h("div",{className:"itm"},
+      h("div",{className:"l1"},nm,split,h("button",{className:"x",textContent:"✕","aria-label":"この品目を削除",on:{click:()=>{rows.splice(rows.indexOf(r),1);el.remove();calc()}}})),
+      h("div",{className:"l2"},q,am,pay));
+    r.el=el;upd();
+    if(afterEl){const i=rows.findIndex(x=>x.el===afterEl);rows.splice(i+1,0,r);afterEl.after(el)}
+    else{rows.push(r);list.append(el)}
   };
-  (o.items||[]).forEach(addRow);if(!rows.length)addRow({});
+  init.items.forEach(it=>addRow(it));if(!rows.length)addRow({});
   total.addEventListener("input",calc);calc();
   const lab=t=>h("div",{className:"lab"},t);
   const ok=h("button",{textContent:"この内容で登録"});
   ok.onclick=async()=>{
-    const items=rows.map(r=>({name:r.nm.value.trim(),qty:Number(r.q.value)||1,amount:Number(r.am.value)||0})).filter(i=>i.name);
+    const items=rows.map(r=>({name:r.nm.value.trim(),qty:Number(r.q.value)||1,amount:Number(r.am.value)||0,payment:r.pay.value})).filter(i=>i.name);
     if(!items.length){alert("品目を入力してください");return}
     const sum=items.reduce((a,i)=>a+i.amount,0),t=Number(total.value)||0;
     const note=!t?"要確認(伝票の合計が未入力)":sum!==t?"要確認(合計不一致 伝票"+t+"/品目"+sum+")":"";
     ok.disabled=true;
     try{
-      await call("save",{},{receipt:{date,table:table.value,people:ppl.value,payment:pay.value,items,note}});
+      await call("save",{},{receipt:{date,table:table.value,people:ppl.value,items,note}});
       card.remove();loadDay();say("登録しました");
     }catch(e){say(e.message);ok.disabled=false}
   };
   body.append(
     h("div",{className:"q"},"この入力で合っていますか？"),
     h("div",{className:"mut",style:"margin-bottom:8px"},"日付："+date.replace(/-/g,"/")),
-    h("div",{className:"row"},h("div",{},lab("卓"),table),h("div",{},lab("人数"),ppl),h("div",{},lab("支払方法"),pay)),
-    h("div",{className:"it lab"},"品名","数量","金額",""),list,
+    h("div",{className:"row"},h("div",{},lab("卓"),table),h("div",{},lab("人数"),ppl)),
+    h("div",{className:"lab"},"品目（1つずつ、支払方法を選べます。数量が2以上なら「分ける」で支払いを分けられます）"),
+    list,
     h("button",{className:"sub",style:"width:100%",textContent:"品目を追加",on:{click:()=>addRow({})}}),
+    sumPay,warn,
     h("div",{className:"lab",style:"margin-top:8px"},"伝票の合計（右下の金額）"),total,chk,
     h("div",{className:"btns"},h("button",{className:"sub",textContent:"破棄",on:{click:()=>card.remove()}}),ok));
 }
