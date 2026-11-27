@@ -65,7 +65,7 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 
 <script>
 /* ★ここに、GASのウェブアプリURL（…/exec で終わるもの）を貼り付けます */
-const GAS_URL = "https://script.google.com/macros/s/AKfycbwzpbTKlWlga6HerU6JQQYus8ZyImBCRVU1BIILZlxk2_R2vsXjaEJVJZ8ZFllcdvOC/exec";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbxMpBeZ5xHAkfb_hD13RD66WdLR21qYn49C3HWgtTni2Rgsch2LTOIxZLiCwyvpEIQ4/exec";
 /* 合言葉を設定した場合のみ入力（未設定なら空のまま） */
 const PASSCODE = "";
 
@@ -122,44 +122,61 @@ async function del(id){
   catch(e){say(e.message)}
 }
 
-/* 品目ごとの支払方法の初期値：伝票の読み取り結果（PayPay分の金額）に合う組み合わせを探す */
-function pickSubset(a,t){
-  const memo=new Map();
-  const f=(i,r)=>{
-    if(r===0)return[];
-    if(i>=a.length||r<0)return null;
-    const k=i+","+r;if(memo.has(k))return memo.get(k);
-    const inc=f(i+1,r-a[i]);
-    const res=inc?[i,...inc]:f(i+1,r);
-    memo.set(k,res);return res;
+/* 品目ごとの支払方法の初期値 */
+/* 合計が t になる組み合わせを全部さがす（最初に見つかったものが、前の品目を優先した組み合わせ） */
+function allSubsets(a,t){
+  const res=[],cur=[];let steps=0;
+  const rec=(i,r)=>{
+    if(++steps>200000||res.length>=300)return;
+    if(r===0){res.push(cur.slice());return}
+    if(i>=a.length||r<0)return;
+    cur.push(i);rec(i+1,r-a[i]);cur.pop();
+    rec(i+1,r);
   };
-  const idx=f(0,t);if(!idx)return null;
-  const s=a.map(()=>false);idx.forEach(i=>s[i]=true);return s;
+  rec(0,t);return res;
 }
 function initItems(o){
-  let items=(o.items||[]).map(i=>({name:i.name,qty:i.qty||1,amount:i.amount||0,pay:"現金"}));
+  let items=(o.items||[]).map(i=>({name:i.name,qty:i.qty||1,amount:i.amount||0,pay:"現金",red:!!i.redUnderline}));
+  const sum=items.reduce((a,i)=>a+i.amount,0);
+  const pp=Number(o.paypayAmount)||0;          /* 丸Pの横に書かれたPayPay分の金額 */
+  const partial=pp>0&&pp<sum;                  /* 合計より少ない＝PayPayと現金の併用 */
   let note="";
-  if(o.payment==="PayPay"){items.forEach(i=>i.pay="PayPay")}
-  else if(o.payment==="併用"&&o.paypayAmount>0){
+  const markRed=()=>items.forEach(i=>{if(i.red)i.pay="PayPay"});
+
+  /* 丸Pの金額に合う品目の組み合わせを探す（赤線がなくても使える）。見つかれば true */
+  const byAmount=()=>{
     const unitsOf=it=>it.qty>1&&it.amount%it.qty===0?it.qty:1;
     const units=[];
     items.forEach((it,idx)=>{const q=unitsOf(it);for(let k=0;k<q;k++)units.push({idx,amt:it.amount/q})});
-    const sel=pickSubset(units.map(u=>u.amt),o.paypayAmount);
-    if(sel){
-      const cnt={};units.forEach((u,k)=>{if(sel[k])cnt[u.idx]=(cnt[u.idx]||0)+1});
-      const out=[];
-      items.forEach((it,idx)=>{
-        const q=unitsOf(it),k=cnt[idx]||0;
-        if(k===0)out.push({...it,pay:"現金"});
-        else if(k===q)out.push({...it,pay:"PayPay"});
-        else{const u=it.amount/q;
-          out.push({name:it.name,qty:k,amount:u*k,pay:"PayPay"});
-          out.push({name:it.name,qty:q-k,amount:u*(q-k),pay:"現金"});}
-      });
-      items=out;
-    }else note="PayPay分の内訳を自動で決められませんでした。品目ごとに支払方法を選んでください。";
+    const sols=allSubsets(units.map(u=>u.amt),pp);
+    if(!sols.length)return false;
+    const sigs=new Set(sols.map(s=>{const c={};s.forEach(k=>{c[units[k].idx]=(c[units[k].idx]||0)+1});return JSON.stringify(c)}));
+    const cnt={};sols[0].forEach(k=>{cnt[units[k].idx]=(cnt[units[k].idx]||0)+1});
+    const out=[];
+    items.forEach((it,idx)=>{
+      const q=unitsOf(it),k=cnt[idx]||0;
+      if(k===0)out.push({...it,pay:"現金"});
+      else if(k===q)out.push({...it,pay:"PayPay"});
+      else{const u=it.amount/q;
+        out.push({name:it.name,qty:k,amount:u*k,pay:"PayPay",red:false});
+        out.push({name:it.name,qty:q-k,amount:u*(q-k),pay:"現金",red:false});}
+    });
+    items=out;
+    if(sigs.size>1)note="PayPay分の金額に合う組み合わせが複数あります。誰がPayPayで払ったかが違う場合は、直してください。";
+    return true;
+  };
+
+  if((o.payment==="PayPay"&&!partial)||(pp>0&&pp===sum)){
+    items.forEach(i=>i.pay="PayPay");
+  }else if(items.some(i=>i.red)){
+    const redSum=items.filter(i=>i.red).reduce((a,i)=>a+i.amount,0);
+    if(!partial||redSum===pp){markRed()}
+    else if(byAmount()){note="赤線の品目と丸Pの金額が合わないため、金額に合う組み合わせにしました。"+note}
+    else{markRed();note="赤線の品目の合計("+yen(redSum)+")が、丸Pの金額("+yen(pp)+")と合いません。確認してください。"}
+  }else if(partial){
+    if(!byAmount())note="PayPay分の金額に合う組み合わせが見つかりません。品目ごとに支払方法を選んでください。";
   }
-  return {items,note};
+  return {items:items.map(({name,qty,amount,pay})=>({name,qty,amount,pay})),note};
 }
 
 /* 確認カード：「この入力で合っていますか？」 */
