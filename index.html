@@ -53,6 +53,16 @@ button.cd .ck{color:var(--ok);font-weight:bold;font-size:15px}
 button.cd.sel .ck{color:var(--on)}
 button.cd .ct{font-size:11px}
 .cd.pad{visibility:hidden}
+.done{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:auto;
+  padding:calc(24px + env(safe-area-inset-top,0px)) 20px calc(24px + env(safe-area-inset-bottom,0px))}
+.donebox{width:100%;max-width:420px;text-align:center}
+.donemark{width:88px;height:88px;border-radius:50%;background:var(--ok);color:var(--on);font-size:52px;line-height:88px;margin:0 auto 16px}
+.donebox h2{font-size:22px;margin:0 0 16px}
+.doneinfo{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:8px 12px;margin-bottom:12px;text-align:left}
+.doneinfo div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--bd)}
+.doneinfo div:last-child{border-bottom:0}
+.doneinfo span:first-child{color:var(--mut)}
+.donebtns{display:grid;gap:8px;margin-top:16px}
 </style>
 </head>
 <body>
@@ -78,9 +88,22 @@ button.cd .ct{font-size:11px}
 <datalist id="menu"></datalist>
 <p class="mut">天気データ：<a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a></p>
 
+<div id="done" class="done" role="dialog" aria-modal="true" aria-labelledby="doneTitle" hidden>
+  <div class="donebox">
+    <div class="donemark" aria-hidden="true">✓</div>
+    <h2 id="doneTitle">登録しました</h2>
+    <div id="doneInfo" class="doneinfo"></div>
+    <div id="doneWarn" class="ng"></div>
+    <div class="donebtns">
+      <button id="doneNext"></button>
+      <button class="sub" id="doneClose">ホームに戻る</button>
+    </div>
+  </div>
+</div>
+
 <script>
 /* ★ここに、GASのウェブアプリURL（…/exec で終わるもの）を貼り付けます */
-const GAS_URL = "https://script.google.com/macros/s/AKfycbwOR1aQeLMzqYSb0DoMr7vKG-PPkjHtgzjk4Sox77hTRsr9i3WSFNaLIdq5FUKrFwHs/exec";
+const GAS_URL = "ここにGASのURLを貼り付け";
 /* 合言葉を設定した場合のみ入力（未設定なら空のまま） */
 const PASSCODE = "";
 
@@ -247,7 +270,8 @@ function confirmCard(card,body,o,date){
     ok.disabled=true;
     try{
       await call("save",{},{receipt:{date,table:table.value,people:ppl.value,items,note}});
-      card.remove();loadDay();refreshCal();say("登録しました");
+      card.remove();loadDay();refreshCal();say("");
+      showDone({date,table:table.value,people:ppl.value,count:items.length,sum,pp:items.filter(i=>i.payment==="PayPay").reduce((a,i)=>a+i.amount,0),note});
     }catch(e){say(e.message);ok.disabled=false}
   };
   body.append(
@@ -294,6 +318,31 @@ $("file").onchange=async e=>{
 };
 $("day").value=today();
 $("day").onchange=()=>{if($("day").value){loadDay();calGo($("day").value)}};
+/* 登録完了画面 */
+function showDone(r){
+  const info=$("doneInfo");info.textContent="";
+  const line=(k,v)=>info.append(h("div",{},h("span",{},k),h("span",{},v)));
+  line("日付",r.date.replace(/-/g,"/"));
+  line("卓・人数",(r.table?r.table+"卓":"卓なし")+(r.people?"　"+r.people+"人":""));
+  line("品目",r.count+"件");
+  line("合計",yen(r.sum));
+  line("支払い","現金 "+yen(r.sum-r.pp)+" ／ PayPay "+yen(r.pp));
+  $("doneWarn").textContent=r.note?"⚠ 合計が伝票と合わないため、「要確認」として登録しました。":"";
+  const remain=$("cards").children.length;
+  const next=$("doneNext");
+  next.textContent=remain?`次の伝票を確認する（あと${remain}枚）`:"続けて伝票を登録する";
+  next.onclick=()=>{
+    $("done").hidden=true;
+    if(remain){$("cards").firstElementChild.scrollIntoView({behavior:"smooth",block:"start"})}
+    else{$("file").click()}
+  };
+  $("done").hidden=false;
+  $("done").scrollTop=0;
+  next.focus();
+}
+$("doneClose").onclick=()=>{$("done").hidden=true;window.scrollTo(0,0)};
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("done").hidden)$("doneClose").click()});
+
 /* カレンダー：伝票がある日に ✓ と（件数）を表示。日付を押すと、その日の伝票を表示 */
 let calY,calM,calCounts={};
 function calGo(iso){
