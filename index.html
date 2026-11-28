@@ -42,6 +42,17 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 .hist{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd);font-size:14px}
 .mut{color:var(--mut);font-size:13px}
 .sum{font-weight:bold;margin:8px 0}
+.calhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.caltitle{font-weight:bold}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-bottom:8px}
+.wd{text-align:center;font-size:12px;color:var(--mut)}
+button.cd{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-height:58px;padding:4px 0;border-radius:8px;background:transparent;color:var(--tx);border:1px solid var(--bd);font-size:14px;line-height:1.25}
+button.cd.sel{background:var(--ac);color:var(--on);border-color:var(--ac)}
+button.cd.tod{border:2px solid var(--ac)}
+button.cd .ck{color:var(--ok);font-weight:bold;font-size:15px}
+button.cd.sel .ck{color:var(--on)}
+button.cd .ct{font-size:11px}
+.cd.pad{visibility:hidden}
 </style>
 </head>
 <body>
@@ -59,6 +70,7 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 
 <h2>この日の登録済み伝票</h2>
 <div class="card">
+  <div id="cal"></div>
   <div id="sum" class="sum"></div>
   <div id="hist"></div>
 </div>
@@ -68,7 +80,7 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 
 <script>
 /* ★ここに、GASのウェブアプリURL（…/exec で終わるもの）を貼り付けます */
-const GAS_URL = "https://script.google.com/macros/s/AKfycbyEdOBwBzJeZ2IIR_0KJf270Uypo_xYw3svkxsVbxZZXbozWJODx-YM8u08qxLZAl8L/exec";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbwOR1aQeLMzqYSb0DoMr7vKG-PPkjHtgzjk4Sox77hTRsr9i3WSFNaLIdq5FUKrFwHs/exec";
 /* 合言葉を設定した場合のみ入力（未設定なら空のまま） */
 const PASSCODE = "";
 
@@ -121,7 +133,7 @@ async function loadDay(){
 }
 async function del(id){
   if(!confirm("この伝票を削除しますか？"))return;
-  try{say("削除中…");renderDay(await call("delete",{},{receiptId:id,date:$("day").value}));say("削除しました")}
+  try{say("削除中…");renderDay(await call("delete",{},{receiptId:id,date:$("day").value}));say("削除しました");refreshCal()}
   catch(e){say(e.message)}
 }
 
@@ -235,7 +247,7 @@ function confirmCard(card,body,o,date){
     ok.disabled=true;
     try{
       await call("save",{},{receipt:{date,table:table.value,people:ppl.value,items,note}});
-      card.remove();loadDay();say("登録しました");
+      card.remove();loadDay();refreshCal();say("登録しました");
     }catch(e){say(e.message);ok.disabled=false}
   };
   body.append(
@@ -280,7 +292,46 @@ $("file").onchange=async e=>{
   $("stat").textContent="内容を確認して、「この内容で登録」を押してください。";
   $("shot").disabled=false;
 };
-$("day").value=today();$("day").onchange=loadDay;
+$("day").value=today();
+$("day").onchange=()=>{if($("day").value){loadDay();calGo($("day").value)}};
+/* カレンダー：伝票がある日に ✓ と（件数）を表示。日付を押すと、その日の伝票を表示 */
+let calY,calM,calCounts={};
+function calGo(iso){
+  const p=(iso||today()).split("-").map(Number);
+  if(p[0]!==calY||p[1]!==calM){calY=p[0];calM=p[1];calCounts={};drawCal();refreshCal()}
+  else drawCal();
+}
+async function refreshCal(){
+  if(!okUrl())return;
+  const ym=calY+"-"+pad(calM);
+  try{
+    const j=await call("monthCounts",{month:ym});
+    if(ym===calY+"-"+pad(calM)){calCounts=j.counts||{};drawCal()}
+  }catch(e){}
+}
+function drawCal(){
+  const box=$("cal");box.textContent="";
+  const move=d=>{let y=calY,m=calM+d;if(m<1){m=12;y--}if(m>12){m=1;y++}calY=y;calM=m;calCounts={};drawCal();refreshCal()};
+  box.append(h("div",{className:"calhead"},
+    h("button",{className:"sub sm",textContent:"◀","aria-label":"前の月",on:{click:()=>move(-1)}}),
+    h("div",{className:"caltitle"},calY+"年"+calM+"月"),
+    h("button",{className:"sub sm",textContent:"▶","aria-label":"次の月",on:{click:()=>move(1)}})));
+  const grid=h("div",{className:"calgrid"});
+  ["日","月","火","水","木","金","土"].forEach(w=>grid.append(h("div",{className:"wd"},w)));
+  const first=new Date(calY,calM-1,1).getDay(),last=new Date(calY,calM,0).getDate();
+  for(let i=0;i<first;i++)grid.append(h("div",{className:"cd pad"}));
+  for(let d=1;d<=last;d++){
+    const iso=calY+"-"+pad(calM)+"-"+pad(d),n=calCounts[iso]||0;
+    grid.append(h("button",{className:"cd"+(iso===$("day").value?" sel":"")+(iso===today()?" tod":""),
+      "aria-label":calM+"月"+d+"日"+(n?"、"+n+"件":""),
+      on:{click:()=>{$("day").value=iso;loadDay();drawCal()}}},
+      h("span",{className:"dn"},String(d)),
+      n?h("span",{className:"ck"},"✓"):"",
+      n?h("span",{className:"ct"},"("+n+")"):""));
+  }
+  box.append(grid);
+}
+calGo(today());
 if(okUrl())loadDay();
 </script>
 </body>
