@@ -74,8 +74,14 @@ button.cd .ct{font-size:11px}
   <input type="file" id="file" accept="image/*" multiple hidden>
   <button class="big" id="shot">② 伝票の写真を登録</button>
   <div id="stat" class="mut"></div>
+  <div id="quota" class="mut" role="status"></div>
 </div>
 
+<div id="batch" class="card" hidden>
+  <div id="batchInfo" class="q"></div>
+  <div class="mut" style="margin-bottom:8px">合計が合わない伝票や、確認が必要な伝票は、まとめて登録せずに残します。</div>
+  <button id="batchBtn" style="width:100%"></button>
+</div>
 <div id="cards"></div>
 
 <h2>この日の登録済み伝票</h2>
@@ -103,7 +109,7 @@ button.cd .ct{font-size:11px}
 
 <script>
 /* ★ここに、GASのウェブアプリURL（…/exec で終わるもの）を貼り付けます */
-const GAS_URL = "https://script.google.com/macros/s/AKfycbwOR1aQeLMzqYSb0DoMr7vKG-PPkjHtgzjk4Sox77hTRsr9i3WSFNaLIdq5FUKrFwHs/exec";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbxMbtVZAm6upp2e3xhLhtB8SQxoGG7DaV_O8Rs2rytIU0-tPpqGGvzk8vBAaFbxmnNn/exec";
 /* 合言葉を設定した場合のみ入力（未設定なら空のまま） */
 const PASSCODE = "";
 
@@ -125,6 +131,7 @@ async function call(action,params,body){
   }
   const j=await res.json();
   if(!j.ok)throw new Error(j.error||"エラーが発生しました");
+  if(j.quota)showQuota(j.quota);
   return j;
 }
 async function shrink(file){
@@ -242,7 +249,7 @@ function confirmCard(card,body,o,date){
     const split=h("button",{className:"sub sm",textContent:"分ける"});
     const r={nm,q,am,pay};
     const upd=()=>{split.hidden=!(Number(q.value)>1)};
-    const fill=()=>{if(MENU[nm.value]!=null)am.value=MENU[nm.value]*(Number(q.value)||1);upd();calc()};
+    const fill=()=>{if(MENU[nm.value]>0)am.value=MENU[nm.value]*(Number(q.value)||1);upd();calc()};
     nm.addEventListener("change",fill);q.addEventListener("change",fill);am.addEventListener("input",calc);pay.addEventListener("change",calc);
     split.onclick=()=>{
       const qn=Number(q.value)||1,tot=Number(am.value)||0;if(qn<2)return;
@@ -262,17 +269,39 @@ function confirmCard(card,body,o,date){
   total.addEventListener("input",calc);calc();
   const lab=t=>h("div",{className:"lab"},t);
   const ok=h("button",{textContent:"この内容で登録"});
-  ok.onclick=async()=>{
+  const collect=()=>{
     const items=rows.map(r=>({name:r.nm.value.trim(),qty:Number(r.q.value)||1,amount:Number(r.am.value)||0,payment:r.pay.value})).filter(i=>i.name);
-    if(!items.length){alert("品目を入力してください");return}
     const sum=items.reduce((a,i)=>a+i.amount,0),t=Number(total.value)||0;
+    const pp=items.filter(i=>i.payment==="PayPay").reduce((a,i)=>a+i.amount,0);
     const note=!t?"要確認(伝票の合計が未入力)":sum!==t?"要確認(合計不一致 伝票"+t+"/品目"+sum+")":"";
+    return {items,sum,t,pp,note,date,table:table.value,people:ppl.value};
+  };
+  let busy=false;
+  const submit=async()=>{
+    if(busy)throw new Error("登録中です");
+    const c=collect();
+    if(!c.items.length)throw new Error("品目を入力してください");
+    busy=true;
+    try{await call("save",{},{receipt:{date,table:c.table,people:c.people,items:c.items,note:c.note}})}
+    catch(e){busy=false;throw e}
+    return c;
+  };
+  /* まとめて登録で使う：この伝票を、確認なしで登録してよい状態か */
+  card._api={
+    submit,
+    lock:v=>{ok.disabled=v},
+    clean:()=>{const c=collect();return !busy&&c.items.length>0&&c.t>0&&c.sum===c.t&&rows.every(r=>r.nm.value.trim())&&!warn.textContent}
+  };
+  ok.onclick=async()=>{
     ok.disabled=true;
     try{
-      await call("save",{},{receipt:{date,table:table.value,people:ppl.value,items,note}});
+      const c=await submit();
       card.remove();loadDay();refreshCal();say("");
-      showDone({date,table:table.value,people:ppl.value,count:items.length,sum,pp:items.filter(i=>i.payment==="PayPay").reduce((a,i)=>a+i.amount,0),note});
-    }catch(e){say(e.message);ok.disabled=false}
+      showDone({date:c.date,table:c.table,people:c.people,count:c.items.length,sum:c.sum,pp:c.pp,note:c.note});
+    }catch(e){
+      if(e.message==="品目を入力してください")alert(e.message);else say(e.message);
+      ok.disabled=false;
+    }
   };
   body.append(
     h("div",{className:"q"},"この入力で合っていますか？"),
@@ -308,6 +337,10 @@ $("file").onchange=async e=>{
   const files=[...e.target.files];e.target.value="";
   const date=$("day").value;
   if(!date||!files.length)return;
+  if(QUOTA&&(QUOTA.allLimited||(QUOTA.remaining!==null&&files.length>QUOTA.remaining))){
+    const r=QUOTA.allLimited?0:QUOTA.remaining;
+    if(!confirm(`選んだ${files.length}枚のうち、今日AIで読み取れるのは、あと約${r}枚の見込みです。それでも続けますか？`))return;
+  }
   $("shot").disabled=true;
   for(let i=0;i<files.length;i++){
     $("stat").textContent=`読み取り中… ${i+1}/${files.length}`;
@@ -318,17 +351,63 @@ $("file").onchange=async e=>{
 };
 $("day").value=today();
 $("day").onchange=()=>{if($("day").value){loadDay();calGo($("day").value)}};
+/* まとめて登録 */
+function updateBatch(){
+  const cards=[...$("cards").children];
+  const ready=cards.filter(c=>c._api);
+  const clean=ready.filter(c=>c._api.clean());
+  $("batch").hidden=ready.length<2;
+  $("batchInfo").textContent=`確認待ち ${cards.length}枚（まとめて登録できるのは ${clean.length}枚）`;
+  const b=$("batchBtn");b.textContent=`まとめて登録（${clean.length}件）`;
+  if(!b._busy)b.disabled=clean.length===0;
+}
+async function registerAll(){
+  const btn=$("batchBtn");
+  const targets=[...$("cards").children].filter(c=>c._api&&c._api.clean());
+  if(!targets.length)return;
+  btn._busy=true;btn.disabled=true;targets.forEach(c=>c._api.lock(true));
+  let n=0,sum=0,pp=0,fail=0;const dates=new Set();
+  for(const c of targets){
+    try{const r=await c._api.submit();c.remove();n++;sum+=r.sum;pp+=r.pp;dates.add(r.date)}
+    catch(e){fail++;c._api.lock(false);say(e.message)}
+  }
+  btn._busy=false;
+  loadDay();refreshCal();updateBatch();
+  if(n)showDone({slips:n,date:dates.size>1?"複数日":[...dates][0],sum,pp,fail});
+}
+$("batchBtn").onclick=registerAll;
+new MutationObserver(updateBatch).observe($("cards"),{childList:true,subtree:true,characterData:true});
+
+/* AIの今日の残り枚数（目安） */
+let QUOTA=null;
+function showQuota(q){
+  QUOTA=q;
+  const el=$("quota");let t,warn=false;
+  if(q.allLimited){t=`AIの今日の上限に達したようです。日本時間の${q.resetJstHour}時ごろにリセットされます。`;warn=true}
+  else if(q.remaining===null){t=`今日のAI読み取り：${q.used}枚（残りを表示するには、GASの DAILY_LIMIT の設定が必要です）`}
+  else{t=`AIの今日の残り：あと約${q.remaining}枚（目安。日本時間${q.resetJstHour}時ごろにリセット）`;warn=q.remaining<=10}
+  el.className=warn?"ng":"mut";el.style.fontSize="13px";el.textContent=t;
+}
+async function loadQuota(){try{await call("quota",{})}catch(e){}}
+
 /* 登録完了画面 */
 function showDone(r){
   const info=$("doneInfo");info.textContent="";
   const line=(k,v)=>info.append(h("div",{},h("span",{},k),h("span",{},v)));
   line("日付",r.date.replace(/-/g,"/"));
-  line("卓・人数",(r.table?r.table+"卓":"卓なし")+(r.people?"　"+r.people+"人":""));
-  line("品目",r.count+"件");
+  if(r.slips){line("登録した伝票",r.slips+"件")}
+  else{
+    line("卓・人数",(r.table?r.table+"卓":"卓なし")+(r.people?"　"+r.people+"人":""));
+    line("品目",r.count+"件");
+  }
   line("合計",yen(r.sum));
   line("支払い","現金 "+yen(r.sum-r.pp)+" ／ PayPay "+yen(r.pp));
-  $("doneWarn").textContent=r.note?"⚠ 合計が伝票と合わないため、「要確認」として登録しました。":"";
   const remain=$("cards").children.length;
+  const msgs=[];
+  if(r.note)msgs.push("⚠ 合計が伝票と合わないため、「要確認」として登録しました。");
+  if(r.fail)msgs.push("⚠ "+r.fail+"件は登録できませんでした。");
+  if(r.slips&&remain)msgs.push("確認が必要な伝票は、まとめて登録せずに残しています。");
+  $("doneWarn").textContent=msgs.join(" ");
   const next=$("doneNext");
   next.textContent=remain?`次の伝票を確認する（あと${remain}枚）`:"続けて伝票を登録する";
   next.onclick=()=>{
@@ -381,7 +460,7 @@ function drawCal(){
   box.append(grid);
 }
 calGo(today());
-if(okUrl())loadDay();
+if(okUrl()){loadDay();loadQuota()}
 </script>
 </body>
 </html>
