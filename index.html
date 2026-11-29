@@ -34,7 +34,7 @@ input[type=date]::-webkit-date-and-time-value{text-align:left;min-height:1.2em}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px;margin-bottom:8px}
 .itm{border:1px solid var(--bd);border-radius:10px;padding:8px;margin-bottom:8px}
 .l1{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;gap:6px;margin-bottom:6px;align-items:center}
-.l2{display:grid;grid-template-columns:48px minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:6px}
+.l2{display:grid;grid-template-columns:56px minmax(0,1fr) minmax(0,1fr);gap:6px}
 .q{font-weight:bold;margin-bottom:8px}
 .thumb{width:100%;max-height:110px;object-fit:cover;border-radius:8px;margin-bottom:8px;display:block}.thumb.open{max-height:none}
 .chk{font-weight:bold;margin:8px 0}.ok{color:var(--ok)}.ng{color:var(--ng)}
@@ -109,7 +109,7 @@ button.cd .ct{font-size:11px}
 
 <script>
 /* ★ここに、GASのウェブアプリURL（…/exec で終わるもの）を貼り付けます */
-const GAS_URL = "https://script.google.com/macros/s/AKfycbxQHaobsTYJ2jm5O2DR1tV_0yPe9I1LieodY67XEBuB1tPLZ7MjRl1UVyu1zPo9RJYC/exec";
+const GAS_URL = "ここにGASのURLを貼り付け";
 /* 合言葉を設定した場合のみ入力（未設定なら空のまま） */
 const PASSCODE = "";
 
@@ -228,7 +228,6 @@ function initItems(o){
 function confirmCard(card,body,o,date){
   body.textContent="";
   const init=initItems(o);
-  const defaultState=/^\d{4}-12-(29|30|31)$/.test(date)?"未定":"冷凍";
   const table=h("input",{type:"number",inputMode:"numeric",value:o.table??""});
   const ppl=h("input",{type:"number",inputMode:"numeric",value:o.people??""});
   const total=h("input",{type:"number",inputMode:"numeric",value:o.total??""});
@@ -247,10 +246,8 @@ function confirmCard(card,body,o,date){
     const am=h("input",{type:"number",inputMode:"numeric",value:it.amount??""});
     const pay=h("select",{"aria-label":"支払方法"},h("option",{value:"現金",textContent:"現金"}),h("option",{value:"PayPay",textContent:"PayPay"}));
     pay.value=it.pay==="PayPay"?"PayPay":"現金";
-    const state=h("select",{"aria-label":"状態"},h("option",{value:"生",textContent:"生"}),h("option",{value:"冷凍",textContent:"冷凍"}),h("option",{value:"未定",textContent:"未定"}));
-    state.value=["生","冷凍","未定"].includes(it.state)?it.state:defaultState;
     const split=h("button",{className:"sub sm",textContent:"分ける"});
-    const r={nm,q,am,pay,state};
+    const r={nm,q,am,pay};
     const upd=()=>{split.hidden=!(Number(q.value)>1)};
     const fill=()=>{if(MENU[nm.value]>0)am.value=MENU[nm.value]*(Number(q.value)||1);upd();calc()};
     nm.addEventListener("change",fill);q.addEventListener("change",fill);am.addEventListener("input",calc);pay.addEventListener("change",calc);
@@ -258,12 +255,12 @@ function confirmCard(card,body,o,date){
       const qn=Number(q.value)||1,tot=Number(am.value)||0;if(qn<2)return;
       const unit=Math.round(tot/qn);
       q.value=qn-1;am.value=unit*(qn-1);
-      addRow({name:nm.value,qty:1,amount:unit,pay:pay.value==="PayPay"?"現金":"PayPay",state:state.value},el);
+      addRow({name:nm.value,qty:1,amount:unit,pay:pay.value==="PayPay"?"現金":"PayPay"},el);
       upd();calc();
     };
     const el=h("div",{className:"itm"},
       h("div",{className:"l1"},nm,split,h("button",{className:"x",textContent:"✕","aria-label":"この品目を削除",on:{click:()=>{rows.splice(rows.indexOf(r),1);el.remove();calc()}}})),
-      h("div",{className:"l2"},q,am,pay,state));
+      h("div",{className:"l2"},q,am,pay));
     r.el=el;upd();
     if(afterEl){const i=rows.findIndex(x=>x.el===afterEl);rows.splice(i+1,0,r);afterEl.after(el)}
     else{rows.push(r);list.append(el)}
@@ -273,7 +270,7 @@ function confirmCard(card,body,o,date){
   const lab=t=>h("div",{className:"lab"},t);
   const ok=h("button",{textContent:"この内容で登録"});
   const collect=()=>{
-    const items=rows.map(r=>({name:r.nm.value.trim(),qty:Number(r.q.value)||1,amount:Number(r.am.value)||0,payment:r.pay.value,state:r.state.value})).filter(i=>i.name);
+    const items=rows.map(r=>({name:r.nm.value.trim(),qty:Number(r.q.value)||1,amount:Number(r.am.value)||0,payment:r.pay.value})).filter(i=>i.name);
     const sum=items.reduce((a,i)=>a+i.amount,0),t=Number(total.value)||0;
     const pp=items.filter(i=>i.payment==="PayPay").reduce((a,i)=>a+i.amount,0);
     const note=!t?"要確認(伝票の合計が未入力)":sum!==t?"要確認(合計不一致 伝票"+t+"/品目"+sum+")":"";
@@ -310,7 +307,7 @@ function confirmCard(card,body,o,date){
     h("div",{className:"q"},"この入力で合っていますか？"),
     h("div",{className:"mut",style:"margin-bottom:8px"},"日付："+date.replace(/-/g,"/")),
     h("div",{className:"row"},h("div",{},lab("卓"),table),h("div",{},lab("人数"),ppl)),
-    h("div",{className:"lab"},"品目（数量・金額・支払方法・状態を入力。数量が2以上なら「分ける」で支払いを分けられます）"),
+    h("div",{className:"lab"},"品目（1つずつ、支払方法を選べます。数量が2以上なら「分ける」で支払いを分けられます）"),
     list,
     h("button",{className:"sub",style:"width:100%",textContent:"品目を追加",on:{click:()=>addRow({})}}),
     sumPay,warn,
